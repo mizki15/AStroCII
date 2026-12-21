@@ -31,6 +31,7 @@
   // ---------- 設定 ----------
   const RAMP = " .'`,:;-~=+*ixcoaeO0%#&@";
   const COLOR_BUCKETS = 48;
+  const ZOOM = 0.82;
   const FPS = 30;
   const TILT = 20 * Math.PI / 180;   // 円盤の傾き(右上がり)
   const SIN_I = 0.115;               // 円盤を見下ろす角度の正弦(ほぼ真横から見る)
@@ -178,10 +179,10 @@
     cols = Math.ceil(W / cw);
     rows = Math.ceil(H / lh);
 
-    // 参照画像の光子リング左端は画面幅の約81%。
-    R = Math.min(W * 0.32, H * 0.66);
-    cx = W * 0.806 + R;
-    cy = H * 0.25 + Math.max(0, H - W / 1.91) * 0.34;
+    // 画面中央を基準に全体を引いて、光子リングを広く見せる。
+    R = ZOOM * Math.min(W * 0.32, H * 0.66);
+    cx = W * (0.5 + 0.306 * ZOOM) + R;
+    cy = H * (0.5 - 0.25 * ZOOM) + ZOOM * Math.max(0, H - W / 1.91) * 0.34;
     cosT = Math.cos(TILT);
     sinT = Math.sin(TILT);
     planet = { x: W * 0.507, y: H * 0.483, r: Math.max(R * 0.045, lh * 2.4) };
@@ -221,14 +222,14 @@
       }
       return flux[k] + cell.halo > 0.012;
     });
-    waves.length = 0;
+    sparks.length = 0;
     buckets = Array.from({ length: COLOR_BUCKETS }, () => []);
   }
 
   // 機体は斜めから正投影。各区画の面とエンジンの位置を求める。
   const TURN_SECONDS = 96;
   function drawShip(seconds) {
-    const radius = Math.min(W * 0.103, H * 0.197);
+    const radius = ZOOM * Math.min(W * 0.103, H * 0.197);
     const angle = 0.31 + seconds * 2 * Math.PI / TURN_SECONDS;
     const faces = [], lights = [];
     const tilt = -0.39, c = Math.cos(tilt), s = Math.sin(tilt);
@@ -259,7 +260,7 @@
     for (const y of [-0.16, 0.16]) box(angle, -0.15, y, 0.06, 0.43, 0.105, 0.18);
 
     // 各面を文字グリッドに投影。文字自体は回転させず、手前の面だけを残す。
-    const ox = W * 0.204, oy = H * 0.399;
+    const ox = W * (0.5 - 0.296 * ZOOM), oy = H * (0.5 - 0.101 * ZOOM);
     for (const {p, u, v, w, h, lit, front} of faces) {
       const det = u[0] * v[1] - u[1] * v[0];
       const x = ox + radius * p[0], y = oy + radius * p[1];
@@ -320,32 +321,67 @@
     ctx.fillText(ch, (k % cols + 0.5) * cw, (Math.floor(k / cols) + 0.5) * lh);
   }
 
-  // 波面の距離はクリック時に計算。光子リングの近くほど波を強く曲げる。
-  const waves = [];
-  const waveLight = new Map();
+  // 火花の座標・速度は光子リングの半径を単位とする。
+  const sparks = [];
+  const emberColors = ['#ad3720', '#ff5c18', '#ff9829', '#ffdb66', '#fff9d2'];
   main.addEventListener('click', ({clientX, clientY}) => {
-    const distance = new Float32Array(cols * rows);
-    for (let k = 0; k < distance.length; k++) {
-      const x = (k % cols + 0.5) * cw, y = (Math.floor(k / cols) + 0.5) * lh;
-      const bend = Math.exp(-4 * Math.abs(Math.hypot(x - cx, y - cy) / R - 1));
-      distance[k] = Math.hypot(x - clientX, y - clientY) * (1 + 0.28 * bend);
+    const x = (clientX - cx) / R, y = (clientY - cy) / R;
+    const near = 1 - smooth(1.5, 2.35, Math.hypot(x, y));
+    const now = performance.now();
+    for (let i = 0; i < 64; i++) {
+      const angle = (i + Math.random()) * Math.PI / 32;
+      const speed = 0.22 + 1.22 * Math.random() ** 2;
+      sparks.push({
+        x, y, vx: speed * Math.cos(angle), vy: speed * Math.sin(angle),
+        start: now, updated: now, life: 0.65 + Math.random() * 0.95 + near * 1.2,
+      });
     }
-    if (waves.length >= 3) waves.shift();
-    waves.push({ start: performance.now(), distance });
+    if (sparks.length > 512) sparks.splice(0, sparks.length - 512);
   });
 
-  function drawWaves(now) {
-    waveLight.clear();
-    while (waves.length && now - waves[0].start >= 2000) waves.shift();
-    for (const wave of waves) {
-      const age = Math.max(0, (now - wave.start) / 2000);
-      const radius = Math.hypot(W, H) * age;
-      for (let k = 0; k < wave.distance.length; k++) {
-        const d = (wave.distance[k] - radius) / lh;
-        if (d > 1 || d < -7) continue;
-        const light = (1 - age) * (Math.exp(-d*d) + 0.42 * Math.exp(-((d+4)**2) / 3));
-        if (light < 0.06) continue;
-        waveLight.set(k, Math.max(light, waveLight.get(k) || 0));
+  function advanceSpark(p, dt) {
+    // 逆二乗の引力と接線方向の流れで、円盤付近では渦を巻いて落ちる。
+    const r = Math.max(0.4, Math.hypot(p.x, p.y));
+    const pull = 6 * (1 - smooth(1.8, 2.6, r)) / (r ** 3);
+    const drag = Math.exp(-1.25 * dt);
+    p.vx = (p.vx - pull * (p.x + 0.31 * p.y) * dt) * drag;
+    p.vy = (p.vy - pull * (p.y - 0.31 * p.x) * dt) * drag;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+  }
+
+  function drawSparks(now) {
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const p = sparks[i];
+      const age = Math.max(0, (now - p.start) / 1000);
+      if (age >= p.life) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      // 低フレームレートでも中心を飛び越えないよう時間を細分化する。
+      let r = Math.hypot(p.x, p.y);
+      while (p.updated < now) {
+        const ms = Math.min(1000 / 90, now - p.updated);
+        advanceSpark(p, ms / 1000);
+        p.updated += ms;
+        r = Math.hypot(p.x, p.y);
+        if (p.updated - p.start > 100 && r < 0.58) break;
+      }
+      if (age > 0.1 && r < 0.58) {
+        sparks.splice(i, 1);
+        continue;
+      }
+      const heat = (1 - age / p.life) * (1 - smooth(0.04, 0.12, age) * (1 - smooth(0.58, 0.85, r)));
+      // 尾を速度方向に引き、同じマスでは最も明るい火花を残す。
+      for (let j = 0; j < 6; j++) {
+        const lag = Math.min(age, 0.075) * j / 5;
+        const col = Math.floor((cx + (p.x - p.vx * lag) * R) / cw);
+        const row = Math.floor((cy + (p.y - p.vy * lag) * R) / lh);
+        if (col < 0 || col >= cols || row < 0 || row >= rows) continue;
+        const k = row * cols + col;
+        const level = Math.min(4, Math.floor(heat * 5 - j * 0.78));
+        if (level < 0 || foreground.get(k)?.level >= level) continue;
+        foreground.set(k, { level, ch: '.:+*#'[level], color: emberColors[level] });
       }
     }
   }
@@ -378,7 +414,7 @@
     foreground.clear();
     drawShip(t - T_OFFSET);
     drawPlanet();
-    drawWaves(now);
+    drawSparks(now);
 
     // 描画
     ctx.clearRect(0, 0, W, H);
@@ -390,21 +426,12 @@
       for (let n = 0; n < list.length; n += 2) {
         const k = list[n];
         const ch = RAMP[Math.max(1, Math.min(rampN, Math.round(Math.pow(list[n + 1], 0.75) * rampN)))];
-        // 明るい円盤では文字密度を保ち、弱い波で光が途切れないようにする。
-        const light = waveLight.get(k);
-        if (light && light < list[n + 1] * 0.48) waveLight.delete(k);
-        if (!foreground.has(k) && !waveLight.has(k)) drawCell(k, ch);
+        if (!foreground.has(k)) drawCell(k, ch);
       }
     }
     for (const [k, {ch, color}] of foreground) {
-      if (waveLight.has(k)) continue;
       ctx.fillStyle = color;
       drawCell(k, ch);
-    }
-    for (const [k, light] of waveLight) {
-      const level = Math.min(4, Math.floor(5 * light));
-      ctx.fillStyle = ENGINE_COLORS[4 - level];
-      drawCell(k, '.:+*@'[level]);
     }
   }
 
