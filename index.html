@@ -8,7 +8,7 @@
   html, body {
     margin: 0;
     height: 100%;
-    background: radial-gradient(ellipse at 76% 36%, #182126, #060e0e 52%, #020505);
+    background: #05090e;
     overflow: hidden;
   }
   canvas {
@@ -18,25 +18,10 @@
     height: 100vh;
     display: block;
   }
-  #glow {
-    filter: blur(5px) brightness(2.2) drop-shadow(0 0 14px #ffb180) drop-shadow(0 0 36px #ffb68785);
-    opacity: 0.9;
-    mix-blend-mode: screen;
-    pointer-events: none;
-  }
-  #vignette {
-    position: fixed;
-    inset: 0;
-    pointer-events: none;
-    background: radial-gradient(ellipse at 60% 45%, transparent 45%, rgba(0,0,0,0.55) 100%);
-  }
 </style>
 </head>
 <body>
 <canvas id="ascii"></canvas>
-<canvas id="glow"></canvas>
-<div id="vignette"></div>
-
 <script>
 (() => {
   'use strict';
@@ -51,10 +36,7 @@
   const R_OUT = 8.5;                 // 円盤外縁
   const OMEGA0 = 0.45;               // 回転速度(ゆったり)
   const main = document.getElementById('ascii');
-  const glow = document.getElementById('glow');
   const ctx = main.getContext('2d');
-  const gctx = glow.getContext('2d');
-
   // ---------- ユーティリティ ----------
   const smooth = (a, b, x) => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -155,11 +137,9 @@
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth;
     H = window.innerHeight;
-    for (const c of [main, glow]) {
-      c.width = Math.floor(W * dpr);
-      c.height = Math.floor(H * dpr);
-    }
-    fs = Math.max(6, Math.min(16, W / 170, H / 78));
+    main.width = Math.floor(W * dpr);
+    main.height = Math.floor(H * dpr);
+    fs = Math.max(4, Math.min(16, W / 148, H / 69));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = `bold ${fs}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
@@ -175,7 +155,7 @@
     cy = H * 0.25 + Math.max(0, H - W / 1.91) * 0.34;
     cosT = Math.cos(TILT);
     sinT = Math.sin(TILT);
-    planet = { x: W * 0.507, y: H * 0.483, r: R * 0.045 };
+    planet = { x: W * 0.507, y: H * 0.483, r: Math.max(R * 0.045, lh * 2.4) };
 
     cells = [];
     stars = [];
@@ -206,7 +186,7 @@
     buckets = Array.from({ length: COLOR_BUCKETS }, () => []);
   }
 
-  // 機体は斜めから正投影。各区画の面を奥から順に文字で描く。
+  // 機体は斜めから正投影。各区画の面とエンジンの位置を求める。
   const TURN_SECONDS = 96;
   function drawShip(seconds) {
     const radius = Math.min(W * 0.103, H * 0.197);
@@ -239,61 +219,66 @@
     box(angle, -0.06, 0, 0, 0.29, 0.29, 0.21);
     for (const y of [-0.16, 0.16]) box(angle, -0.15, y, 0.06, 0.43, 0.105, 0.18);
 
-    ctx.save();
-    ctx.translate(W * 0.204, H * 0.399);
-    const step = Math.max(3.2, radius / 30);
-    ctx.font = 'bold ' + step + 'px monospace';
-    for (const {p, u, v, w, h, lit, front} of faces.sort((a,b) => a.p[2] - b.p[2])) {
-      ctx.save();
-      ctx.transform(u[0], u[1], v[0], v[1], radius * p[0], radius * p[1]);
-      const dx = radius * w, dy = radius * h;
-      ctx.fillStyle = lit > 0.4 ? '#84685d' : '#090b14';
-      ctx.fillRect(-dx/2, -dy/2, dx, dy);
-      const nx = Math.max(1, Math.round(dx / (step * 0.61)));
-      const ny = Math.max(1, Math.round(dy / step));
-      for (let j = 0; j < ny; j++) {
-        const edge = !j || j === ny - 1;
-        ctx.fillStyle = lit > 0.4 ? '#fff3df' : lit > 0.14 ? '#bb9b8e' :
-          edge ? '#67718a' : front ? '#34394e' : '#47465a';
-        const ch = edge ? '=' : j % 4 === 1 ? '-' : lit > 0.4 ? '@' : '#';
-        ctx.fillText(ch.repeat(nx), 0, dy * ((j + 0.5) / ny - 0.5), dx);
-      }
-      ctx.restore();
+    // 各面を文字グリッドに投影。文字自体は回転させず、手前の面だけを残す。
+    const ox = W * 0.204, oy = H * 0.399;
+    for (const {p, u, v, w, h, lit, front} of faces) {
+      const det = u[0] * v[1] - u[1] * v[0];
+      const x = ox + radius * p[0], y = oy + radius * p[1];
+      const ex = radius * (Math.abs(u[0]) * w + Math.abs(v[0]) * h) / 2;
+      const ey = radius * (Math.abs(u[1]) * w + Math.abs(v[1]) * h) / 2;
+      sampleGrid(x, y, ex, ey, (k, dx, dy) => {
+        const a = (dx * v[1] - dy * v[0]) / (radius * det);
+        const b = (dy * u[0] - dx * u[1]) / (radius * det);
+        if (Math.abs(a) > w / 2 || Math.abs(b) > h / 2) return;
+        const z = p[2] + a * u[2] + b * v[2];
+        if (foreground.get(k)?.z >= z) return;
+        const edge = Math.min(w / 2 - Math.abs(a), h / 2 - Math.abs(b)) < cw / radius * 0.7;
+        const rib = Math.floor((a + w / 2) * 30) % 3 === 0;
+        const color = lit > 0.55 ? '#fff1ce' : lit > 0.18 ? '#dfa987' :
+          edge ? '#9aaac0' : front ? '#758aaa' : '#7186a1';
+        const ch = lit > 0.55 ? (rib ? '%' : '@') : edge ? '+' : rib ? '|' : front ? 'H' : '#';
+        foreground.set(k, { z, ch, color });
+      });
     }
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.font = 'bold ' + Math.max(5, radius * 0.074) + 'px monospace';
+
+    // 噴射光も中心からの距離によって文字の密度と色を変える。
     for (const [x, y] of lights) {
-      const px = x * radius, py = y * radius, r = radius * 0.28;
-      const halo = ctx.createRadialGradient(px, py, 0, px, py, r);
-      halo.addColorStop(0, '#489aff');
-      halo.addColorStop(0.32, '#234cb1aa');
-      halo.addColorStop(1, '#3146ff00');
-      ctx.fillStyle = halo;
-      ctx.fillRect(px-r, py-r, 2*r, 2*r);
-      ctx.fillStyle = '#bffaff';
-      for (let i = 0; i < 3; i++) {
-        const a = angle + i * 2 * Math.PI / 3;
-        ctx.fillText('*', px + r * 0.17 * Math.cos(a), py + r * 0.17 * Math.sin(a));
+      const r = Math.max(radius * 0.2, lh * 1.6);
+      sampleGrid(ox + x * radius, oy + y * radius, r, r, (k, dx, dy) => {
+        const d = Math.hypot(dx, dy) / r;
+        if (d > 1 || (d > 0.66 && foreground.has(k))) return;
+        const level = Math.min(4, Math.floor(d * 5));
+        foreground.set(k, { ch: '@#*+.'[level], color: ENGINE_COLORS[level] });
+      });
+    }
+  }
+
+  const ENGINE_COLORS = ['#f6ffff', '#99eeff', '#51adff', '#397ae8', '#30529d'];
+  const foreground = new Map();
+
+  function sampleGrid(x, y, rx, ry, visit) {
+    for (let j = Math.max(0, Math.floor((y - ry) / lh)); j < rows && j * lh < y + ry; j++) {
+      for (let i = Math.max(0, Math.floor((x - rx) / cw)); i < cols && i * cw < x + rx; i++) {
+        visit(j * cols + i, (i + 0.5) * cw - x, (j + 0.5) * lh - y);
       }
     }
-    ctx.restore();
   }
 
   function drawPlanet() {
     const {x, y, r} = planet;
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.fillStyle = '#0b0e12';
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, 2 * Math.PI);
-    ctx.fill();
-    ctx.font = 'bold ' + (r / 3) + 'px monospace';
-    for (let j = -3; j <= 3; j++) {
-      const h = j / 3.6;
-      ctx.fillStyle = Math.abs(j) === 3 ? '#819694' : '#efffff';
-      ctx.fillText('@', r * (0.91 * Math.sqrt(1 - h*h) - 0.07*h), h*r);
-    }
-    ctx.restore();
+    sampleGrid(x, y, r, r, (k, dx, dy) => {
+      const d = Math.hypot(dx, dy) / r;
+      if (d > 1) return;
+      const light = (dx - 0.12 * dy) / r - 1.4 * Math.sqrt(1 - d*d);
+      const limb = d > 0.78;
+      const ch = light > 0.18 ? '@' : light > -0.32 ? '%' : limb ? 'o' : ':';
+      const color = light > 0.18 ? '#f3ffff' : light > -0.32 ? '#a6c9dc' : limb ? '#536578' : '#283847';
+      foreground.set(k, { ch, color });
+    });
+  }
+
+  function drawCell(k, ch) {
+    ctx.fillText(ch, (k % cols + 0.5) * cw, (Math.floor(k / cols) + 0.5) * lh);
   }
 
   const t0 = performance.now();
@@ -319,8 +304,12 @@
     // 星のまたたき
     for (const s of stars) {
       const v = s.a * (0.55 + 0.45 * Math.sin(t * s.s + s.p));
-      if (v > 0.05) buckets[Math.min(COLOR_BUCKETS - 1, (v * 0.6 * COLOR_BUCKETS) | 0)].push(s.k, v * 0.7 + 0.08);
+      if (v > 0.05) buckets[Math.min(COLOR_BUCKETS - 1, (v * 0.95 * COLOR_BUCKETS) | 0)].push(s.k, v * 0.7 + 0.08);
     }
+
+    foreground.clear();
+    drawShip(t - T_OFFSET);
+    drawPlanet();
 
     // 描画
     ctx.clearRect(0, 0, W, H);
@@ -332,17 +321,13 @@
       for (let n = 0; n < list.length; n += 2) {
         const k = list[n];
         const ch = RAMP[Math.max(1, Math.min(rampN, Math.round(Math.pow(list[n + 1], 0.75) * rampN)))];
-        const i = k % cols, j = (k / cols) | 0;
-        ctx.fillText(ch, (i + 0.5) * cw, (j + 0.5) * lh);
+        if (!foreground.has(k)) drawCell(k, ch);
       }
     }
-    drawPlanet();
-    drawShip(t - T_OFFSET);
-
-    // 発光(ぼかしたコピーをスクリーン合成)
-    gctx.setTransform(1, 0, 0, 1, 0, 0);
-    gctx.clearRect(0, 0, glow.width, glow.height);
-    gctx.drawImage(main, 0, 0);
+    for (const [k, {ch, color}] of foreground) {
+      ctx.fillStyle = color;
+      drawCell(k, ch);
+    }
   }
 
   let resizeFrame;
