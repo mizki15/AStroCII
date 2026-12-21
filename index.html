@@ -1,0 +1,343 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>AStroCII — ASCII Black Hole</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #000;
+    overflow: hidden;
+  }
+  canvas {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    display: block;
+  }
+  #glow {
+    filter: blur(6px) saturate(1.3) brightness(1.6);
+    opacity: 0.9;
+    mix-blend-mode: screen;
+    pointer-events: none;
+  }
+  #vignette {
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background: radial-gradient(ellipse at 60% 45%, transparent 45%, rgba(0,0,0,0.55) 100%);
+  }
+</style>
+</head>
+<body>
+<canvas id="ascii"></canvas>
+<canvas id="glow"></canvas>
+<div id="vignette"></div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ---------- 設定 ----------
+  const RAMP = " .'`,:;-~=+*ixcoaeO0%#&@";
+  const COLOR_BUCKETS = 48;
+  const FPS = 30;
+  const TILT = 21 * Math.PI / 180;   // 円盤の傾き(右上がり)
+  const SIN_I = 0.12;                // 円盤の見かけの厚み(ほぼ真横から見る)
+  const R_IN = 1.6;                  // 円盤内縁(シャドウ半径単位)
+  const R_OUT = 8.5;                 // 円盤外縁
+  const OMEGA0 = 0.45;               // 回転速度(ゆったり)
+  const N_PARTICLES = 1100;
+
+  const main = document.getElementById('ascii');
+  const glow = document.getElementById('glow');
+  const ctx = main.getContext('2d');
+  const gctx = glow.getContext('2d');
+
+  // ---------- ユーティリティ ----------
+  const smooth = (a, b, x) => {
+    const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
+    return t * t * (3 - 2 * t);
+  };
+  const hash = (n) => {
+    const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+    return s - Math.floor(s);
+  };
+  const noise1 = (x) => {
+    const i = Math.floor(x), f = x - i;
+    const u = f * f * (3 - 2 * f);
+    return hash(i) * (1 - u) + hash(i + 1) * u;
+  };
+  const fbm1 = (x) => 0.55 * noise1(x) + 0.3 * noise1(x * 2.3 + 17) + 0.15 * noise1(x * 5.1 + 41);
+  const randn = () => {
+    let u = 0, v = 0;
+    while (u === 0) u = Math.random();
+    while (v === 0) v = Math.random();
+    return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
+  };
+
+  // 円盤の明るさプロファイル
+  const profile = (r) =>
+    smooth(R_IN, R_IN + 0.35, r) * Math.pow(R_IN / Math.max(r, 0.01), 1.15) *
+    (1 - smooth(R_OUT * 0.55, R_OUT, r));
+  // ドップラービーミング: 左側(近づく側)が明るい
+  const doppler = (th) => 1 + 0.5 * (-Math.cos(th));
+  const omega = (r) => OMEGA0 * Math.pow(Math.max(r, 1), -1.5);
+
+  // 色のグラデーション(暗い橙 → 桃色 → 白)
+  const STOPS = [
+    [0.00, [60, 24, 10]],
+    [0.25, [168, 78, 38]],
+    [0.50, [232, 140, 98]],
+    [0.72, [250, 196, 170]],
+    [0.88, [255, 228, 214]],
+    [1.00, [255, 250, 244]],
+  ];
+  const colorAt = (t) => {
+    for (let i = 1; i < STOPS.length; i++) {
+      if (t <= STOPS[i][0]) {
+        const [t0, c0] = STOPS[i - 1], [t1, c1] = STOPS[i];
+        const k = (t - t0) / (t1 - t0);
+        return `rgb(${c0.map((v, j) => Math.round(v + (c1[j] - v) * k)).join(',')})`;
+      }
+    }
+    return 'rgb(255,250,244)';
+  };
+  const PALETTE = Array.from({ length: COLOR_BUCKETS }, (_, i) => colorAt(i / (COLOR_BUCKETS - 1)));
+
+  // ---------- 状態 ----------
+  let W, H, dpr, fs, cw, lh, cols, rows, N;
+  let cx, cy, R, cosT, sinT;
+  let planet;
+  // セルごとの事前計算
+  let aBase, aR, aTh, aOm, aN1, aN2, aN3;   // 直接見える円盤(手前の帯)
+  let bBase, bR, bTh, bOm, bN1, bN2, bN3;   // 重力レンズで曲げられた円盤像(上下の弧)
+  let staticE;                              // 光子リング + ハロー
+  let stars;                                // 星
+  let partBuf;                              // 粒子の加算バッファ
+  let particles = [];
+  let buckets;
+
+  function setupParticles() {
+    particles = [];
+    for (let i = 0; i < N_PARTICLES; i++) {
+      // 外側ほど疎、ただし左下に広がる塵を表現するため遠方にもばらまく
+      const r = R_IN + 0.2 + Math.pow(Math.random(), 1.6) * (R_OUT + 3);
+      particles.push({
+        r,
+        th: Math.random() * Math.PI * 2,
+        h: randn() * 0.025 * Math.pow(r, 1.35),
+        a: 0.05 + Math.random() * 0.22,
+      });
+    }
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    W = window.innerWidth;
+    H = window.innerHeight;
+    for (const c of [main, glow]) {
+      c.width = Math.floor(W * dpr);
+      c.height = Math.floor(H * dpr);
+    }
+    fs = Math.max(7, Math.min(14, Math.min(W / 150, H / 56)));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.font = `bold ${fs}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'center';
+    cw = ctx.measureText('M').width;
+    lh = fs * 1.05;
+    cols = Math.ceil(W / cw);
+    rows = Math.ceil(H / lh);
+    N = cols * rows;
+
+    // 構図: 写真に合わせてブラックホールは右寄り、惑星は左寄り
+    const portrait = H > W;
+    cx = W * (portrait ? 0.62 : 0.70);
+    cy = H * (portrait ? 0.42 : 0.40);
+    R = Math.min(H * 0.24, W * (portrait ? 0.26 : 0.2));
+    cosT = Math.cos(TILT);
+    sinT = Math.sin(TILT);
+    planet = { x: W * (portrait ? 0.22 : 0.34), y: H * 0.37, r: Math.max(R * 0.11, fs * 2) };
+
+    aBase = new Float32Array(N); aR = new Float32Array(N); aTh = new Float32Array(N); aOm = new Float32Array(N);
+    aN1 = new Float32Array(N); aN2 = new Float32Array(N); aN3 = new Float32Array(N);
+    bBase = new Float32Array(N); bR = new Float32Array(N); bTh = new Float32Array(N); bOm = new Float32Array(N);
+    bN1 = new Float32Array(N); bN2 = new Float32Array(N); bN3 = new Float32Array(N);
+    staticE = new Float32Array(N);
+    partBuf = new Float32Array(N);
+    stars = [];
+
+    for (let j = 0; j < rows; j++) {
+      for (let i = 0; i < cols; i++) {
+        const k = j * cols + i;
+        const dx = ((i + 0.5) * cw - cx) / R;
+        const dy = ((j + 0.5) * lh - cy) / R;
+        // 円盤の座標系へ回転 (u: 帯の方向, w: 帯に垂直・下向き正)
+        const u = dx * cosT - dy * sinT;
+        const w = dx * sinT + dy * cosT;
+        const rho = Math.hypot(u, w);
+
+        // --- 直接見える円盤 ---
+        const yd = w / SIN_I;
+        const rd = Math.hypot(u, yd);
+        const thd = Math.atan2(yd, u);
+        let A = 0;
+        if (rd > R_IN * 0.9 && rd < R_OUT) {
+          if (yd >= 0) A = 1.5;                 // 手前側: シャドウの前を横切る
+          else if (rho > 1.0) A = 0.3;          // 奥側: シャドウに隠れる
+          A *= profile(rd) * doppler(thd);
+        }
+        aBase[k] = A; aR[k] = rd; aTh[k] = thd; aOm[k] = omega(rd);
+        aN1[k] = fbm1(rd * 1.7); aN2[k] = fbm1(rd * 3.1 + 9); aN3[k] = fbm1(rd * 14 + 3);
+
+        // --- 重力レンズ像(シャドウを取り巻く弧) ---
+        let B = 0, rL = 0;
+        const al = Math.atan2(w, u);
+        if (rho > 1.0) {
+          const s = Math.sin(al);
+          const T = s < 0 ? 0.22 + 0.95 * Math.pow(-s, 0.85) : 0.1 + 0.16 * s;
+          const x = (rho - 1.045) / T;
+          if (x >= 0 && x <= 1) {
+            rL = R_IN + x * 5.5;
+            B = profile(rL) * doppler(al) * (s < 0 ? 1.15 : 0.8) * (1 - smooth(0.75, 1, x));
+          }
+        }
+        bBase[k] = B; bR[k] = rL; bTh[k] = al; bOm[k] = omega(rL || 1);
+        bN1[k] = fbm1(rL * 1.7 + 5); bN2[k] = fbm1(rL * 3.1 + 13); bN3[k] = fbm1(rL * 14 + 7);
+
+        // --- 光子リング + 周囲のぼんやりとした光 ---
+        let S = 0;
+        if (rho > 0.97) {
+          S += 1.6 * Math.exp(-Math.pow((rho - 1.025) / 0.04, 2)) * (1 + 0.45 * -Math.cos(al));
+          S += 0.05 * Math.exp(-(rho - 1) * 0.9);
+        }
+        staticE[k] = S;
+
+        // --- 星 ---
+        if (rho > 2.2 && A === 0 && B === 0 && Math.random() < 0.006) {
+          stars.push({ k, a: 0.12 + Math.random() * 0.3, p: Math.random() * 6.28, s: 0.3 + Math.random() * 1.2 });
+        }
+      }
+    }
+    buckets = Array.from({ length: COLOR_BUCKETS }, () => []);
+  }
+
+  // 流れる筋模様(角度方向に引き伸ばされたテクスチャ)
+  function streak(th, om, t, n1, n2, n3) {
+    const m = th + om * t;
+    const a = 0.5 + 0.5 * Math.sin(2 * m + n1 * 9);
+    const b = 0.5 + 0.5 * Math.sin(5 * m + n2 * 14 + 1.3);
+    const c = 0.5 + 0.5 * Math.sin(11 * m + n1 * 23);
+    return 0.2 + n3 * 0.55 + 0.3 * a * b + 0.12 * a + 0.1 * c * n3;
+  }
+
+  function project(r, th, h) {
+    // 円盤平面 → 画面
+    const u = r * Math.cos(th);
+    const w = r * Math.sin(th) * SIN_I + h;
+    const dx = u * cosT + w * sinT;
+    const dy = -u * sinT + w * cosT;
+    return { x: cx + dx * R, y: cy + dy * R, behind: Math.sin(th) < 0 && Math.hypot(dx, dy) < 1.0 };
+  }
+
+  let t0 = performance.now();
+  let last = 0;
+  const T_OFFSET = 180; // 最初から筋がほどよく巻かれた状態で始める
+
+  function frame(now) {
+    requestAnimationFrame(frame);
+    if (now - last < 1000 / FPS) return;
+    const dt = Math.min(0.1, (now - (last || now)) / 1000);
+    last = now;
+    const t = (now - t0) / 1000 + T_OFFSET;
+
+    // 粒子を進めてバッファへ
+    partBuf.fill(0);
+    for (const p of particles) {
+      p.th -= omega(p.r) * dt;
+      const q = project(p.r, p.th, p.h);
+      if (q.behind) continue;
+      const i = Math.floor(q.x / cw), j = Math.floor(q.y / lh);
+      if (i < 0 || j < 0 || i >= cols || j >= rows) continue;
+      partBuf[j * cols + i] += p.a * doppler(p.th) * (Math.sin(p.th) < 0 ? 0.6 : 1);
+    }
+
+    for (const b of buckets) b.length = 0;
+
+    const shimmer = 0.92 + 0.08 * Math.sin(t * 0.7);
+    for (let k = 0; k < N; k++) {
+      let E = staticE[k] * shimmer + partBuf[k];
+      if (aBase[k] > 0) E += aBase[k] * streak(aTh[k], aOm[k], t, aN1[k], aN2[k], aN3[k]);
+      if (bBase[k] > 0) E += bBase[k] * streak(bTh[k], bOm[k], t, bN1[k], bN2[k], bN3[k]);
+      if (E < 0.02) continue;
+      const v = 1 - Math.exp(-E * 2.6);
+      if (v < 0.035) continue;
+      buckets[Math.min(COLOR_BUCKETS - 1, (v * COLOR_BUCKETS) | 0)].push(k, v);
+    }
+
+    // 星のまたたき
+    for (const s of stars) {
+      const v = s.a * (0.55 + 0.45 * Math.sin(t * s.s + s.p));
+      if (v > 0.05) buckets[Math.min(COLOR_BUCKETS - 1, (v * 0.6 * COLOR_BUCKETS) | 0)].push(s.k, v * 0.7 + 0.08);
+    }
+
+    // 惑星(ほとんど動かさず、ごくわずかに漂う)
+    const px = planet.x + Math.sin(t * 0.05) * cw * 1.2;
+    const py = planet.y + Math.cos(t * 0.04) * lh * 0.4;
+    const pr = planet.r;
+    const i0 = Math.max(0, Math.floor((px - pr) / cw)), i1 = Math.min(cols - 1, Math.ceil((px + pr) / cw));
+    const j0 = Math.max(0, Math.floor((py - pr) / lh)), j1 = Math.min(rows - 1, Math.ceil((py + pr) / lh));
+    const planetCells = new Map();
+    for (let j = j0; j <= j1; j++) {
+      for (let i = i0; i <= i1; i++) {
+        const nx = ((i + 0.5) * cw - px) / pr, ny = ((j + 0.5) * lh - py) / pr;
+        const d2 = nx * nx + ny * ny;
+        if (d2 > 1) continue;
+        const nz = Math.sqrt(1 - d2);
+        // ブラックホール(右下)からの光で縁が照らされる
+        const lit = Math.max(0, nx * 0.8 + ny * 0.35 + nz * 0.3);
+        const rim = Math.pow(Math.sqrt(d2), 8) * 0.25;
+        planetCells.set(j * cols + i, Math.min(0.85, 0.07 + Math.pow(lit, 1.6) * 0.75 + rim));
+      }
+    }
+
+    // 描画
+    ctx.fillStyle = '#000';
+    ctx.fillRect(0, 0, W, H);
+    const rampN = RAMP.length - 1;
+    for (let b = 0; b < COLOR_BUCKETS; b++) {
+      const list = buckets[b];
+      if (!list.length) continue;
+      ctx.fillStyle = PALETTE[b];
+      for (let n = 0; n < list.length; n += 2) {
+        const k = list[n];
+        if (planetCells.has(k)) continue;
+        const ch = RAMP[Math.max(1, Math.min(rampN, Math.round(Math.pow(list[n + 1], 0.75) * rampN)))];
+        const i = k % cols, j = (k / cols) | 0;
+        ctx.fillText(ch, (i + 0.5) * cw, (j + 0.5) * lh);
+      }
+    }
+    for (const [k, v] of planetCells) {
+      const i = k % cols, j = (k / cols) | 0;
+      ctx.fillStyle = PALETTE[Math.min(COLOR_BUCKETS - 1, (v * 0.7 * COLOR_BUCKETS) | 0)];
+      ctx.fillText(RAMP[Math.max(1, Math.round(v * rampN))], (i + 0.5) * cw, (j + 0.5) * lh);
+    }
+
+    // 発光(ぼかしたコピーをスクリーン合成)
+    gctx.setTransform(1, 0, 0, 1, 0, 0);
+    gctx.clearRect(0, 0, glow.width, glow.height);
+    gctx.drawImage(main, 0, 0);
+  }
+
+  window.addEventListener('resize', () => { resize(); });
+  resize();
+  setupParticles();
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
