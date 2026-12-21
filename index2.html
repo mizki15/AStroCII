@@ -1,0 +1,700 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Event Horizon — AStroCII</title>
+<style>
+:root { color-scheme:dark; --paper:#fff1dc; --hot:#ffa263; --muted:#a4adba; --pad:6vw }
+* { box-sizing:border-box }
+body { margin:0; background:#05090e; color:var(--paper); font:13px/1.6 "Courier New",monospace; overflow:hidden; user-select:none }
+canvas,#menu,#hud { position:fixed; inset:0; width:100%; height:100%; touch-action:none }
+#menu { padding:5vh var(--pad); display:flex; flex-direction:column; justify-content:space-between;
+  background:linear-gradient(90deg,#05090ec9,transparent 55%); pointer-events:none }
+[hidden] { display:none!important }
+button { cursor:pointer; pointer-events:auto; color:inherit; background:none; border:0; padding:0; font:inherit; touch-action:manipulation }
+button:focus-visible { outline:2px solid #fff; outline-offset:5px }
+header,footer,.brand,.actions,.control,#hud,.stats { display:flex; align-items:center }
+header,footer,#hud { justify-content:space-between }
+.brand { gap:14px; font:bold 19px Arial,sans-serif; letter-spacing:.1em }
+pre { margin:0; font:bold 9px/8px monospace; letter-spacing:0; color:var(--hot) }
+.label,footer,#hud { letter-spacing:.14em; font-size:12px }
+.label { color:var(--hot); display:flex; align-items:center; gap:12px }
+.label:before { content:""; width:30px; height:1px; background:currentColor }
+.record { color:var(--muted); letter-spacing:.15em; font-size:12px }
+.record b { color:var(--paper); font-size:15px; margin-left:14px }
+h1 { font:500 min(8.1vw,14vh)/.9 Arial,sans-serif; letter-spacing:-.055em; margin:.26em 0 .24em -.05em }
+p { margin:0; font:14px/1.9 sans-serif; color:#c2c8d0; letter-spacing:.06em }
+.actions { gap:22px; margin-top:4vh }
+#launch { display:flex; align-items:center; justify-content:space-between; gap:34px; padding:0 22px; height:52px; background:var(--hot); color:#130e09; font:bold 14px monospace; letter-spacing:.13em; transition:background .18s; border-radius:2px }
+#launch:hover { background:var(--paper) }
+#launch:after { content:"→"; font:24px Arial }
+#back,#hint { color:var(--muted); font-size:12px; letter-spacing:.08em }
+#back:hover { color:white }
+footer { border-top:1px solid #ffffff30; padding-top:2.5vh; color:var(--muted) }
+.control { gap:10px; letter-spacing:.05em }
+kbd { color:var(--paper); border:1px solid #ffffff42; padding:2px 7px; border-radius:3px; font:12px monospace }
+.control + .control { margin-left:2.6vw }
+.auto { margin-left:auto; color:#abd9e6 }
+.auto:before { content:"+"; margin-right:9px }
+#hud { height:66px; padding:0 3vw; pointer-events:none; background:linear-gradient(#05090e,transparent); color:var(--muted) }
+.stats { gap:2.5vw }
+#hud b { color:var(--paper); font-size:16px }
+#hud #hp { color:var(--hot) }
+#hud #power { color:#85dfff }
+#pause { font-weight:bold; font-size:18px; width:44px; height:44px; border:1px solid #ffffff38; background:#05090ec4 }
+#dash { position:fixed; bottom:5%; right:5%; border:1px solid #85dfff80; color:#adf2ff; border-radius:50%; width:72px; height:72px; background:#071926bb }
+#dash:disabled { opacity:.45 }
+body[data-mode="pause"] #menu { background:#05090ebf }
+@media(max-aspect-ratio:4/5){
+  #menu { padding-block:3.5svh; background:linear-gradient(0deg,#05090e 12%,transparent 67%) }
+  main { margin-top:auto; margin-bottom:4svh }
+  h1 { font-size:min(15vw,8svh); line-height:.93 }
+  p { font-size:clamp(11px,3.2vw,14px) }
+  .actions { margin-top:2.5svh }
+  .record,.record b,.label,footer { font-size:10px }
+  .record b { margin-left:4px }
+  .brand { font-size:15px; gap:7px }
+  .control { gap:5px }
+  .auto { letter-spacing:0 }
+  #launch { height:46px }
+  kbd { font-size:10px; padding:1px 4px }
+}
+@media(max-width:720px){
+  #hud { font-size:10px; letter-spacing:0 }
+  #hud b { display:block; font-size:13px }
+  #hint { display:none }
+}
+@media(max-height:560px) and (min-aspect-ratio:4/5){
+  #menu { padding-block:3vh }
+  h1 { font-size:10vh; margin-block:.16em }
+  p,footer,.label { font-size:11px; line-height:1.5 }
+  .actions { margin-top:2vh }
+  #launch { height:36px; font-size:12px }
+  #hud { height:46px }
+}
+#hud { height:auto; align-items:flex-start; padding:22px 4vw; background:none }
+#hud button { border:1px solid #ffffff45; border-radius:3px; padding:10px 14px; background:#05090edb; color:var(--paper); letter-spacing:.08em }
+#hud button:hover { border-color:var(--hot) }
+#hud .stats { gap:14px }
+#word { display:flex; gap:7px }
+#word span { color:#687684; font:bold 21px monospace; border-bottom:2px solid; padding:4px }
+#word .next { color:#ffac68 }
+#word .got { color:#8ce6ff }
+#tools { position:absolute; bottom:20px; left:4vw; right:4vw; display:flex; justify-content:space-between; align-items:center }
+#guide { letter-spacing:.04em; color:#c1d2de; font:13px sans-serif; text-align:center }
+#hud #reset { font-size:15px }
+#hud #brake { color:#89e6ff }
+#hud #brake:disabled { opacity:.4 }
+#hud .count { text-align:right; min-width:70px }
+body[data-mode="clear"] #menu { background:#05090ed9 }
+@media(max-width:680px),(max-height:500px) {
+  #hud { padding:10px 3vw }
+  #hud .stats { gap:5px }
+  #hud button { padding:10px 8px }
+  #word { gap:3px }
+  #word span { font-size:16px; padding:2px }
+  #tools { bottom:10px; left:3vw; right:3vw }
+  #guide { max-width:55vw; font-size:11px; line-height:1.5 }
+  #hud .count { min-width:40px }
+}
+@media(max-aspect-ratio:4/5) {
+  main { margin-bottom:3vh }
+  #hint { display:none }
+  .actions { margin-top:1.8vh }
+  footer { padding-top:1.6vh }
+  h1 { font-size:min(15vw,7svh) }
+}
+#art { display:none; position:absolute; left:73%; top:48%; transform:translate(-50%,-50%); font: bold min(1.15vw,1.95vh)/1 monospace; color:#ffbc80 }
+body[data-mode="clear"] #art { display:block }
+@media(max-aspect-ratio:4/5){
+  #art { left:50%; top:27%; font-size:min(2.1vw,1.06svh) }
+}
+</style>
+</head>
+<body>
+<canvas id="c" aria-label="ブラックホールの周囲を飛ぶASCIIシューティング"></canvas>
+<section id="menu">
+  <header>
+    <div class="brand"><pre aria-hidden="true">    .---.
+  .'  +  '.  /
+ (-------/--)
+/  '---'</pre>AStroCII</div>
+    <div class="record">CLEARED<b id="best">00 / 05</b></div>
+  </header>
+  <pre id="art" aria-hidden="true"></pre>
+  <main>
+    <div class="label" id="tag">ORBITAL PUZZLE</div>
+    <h1 id="title">EVENT<br>HORIZON</h1>
+    <p id="description">機体を引いて放ち、文字を順番に集めよう。<br>ブラックホールの引力で、軌道が曲がる。</p>
+    <div class="actions">
+      <button id="launch">START GAME</button>
+      <span id="hint">[ SPACE ]</span>
+      <button id="back" hidden>タイトルへ戻る</button>
+    </div>
+  </main>
+  <footer>
+    <div class="control"><kbd id="move">DRAG</kbd>狙う</div>
+    <div class="control"><kbd id="boost">RELEASE</kbd>発射</div>
+    <div class="auto">CLICK　空中で停止</div>
+  </footer>
+</section>
+<section id="hud" hidden>
+  <div class="stats"><button id="home" aria-label="タイトルに戻る">←</button><div>STAGE <b id="stage"></b></div></div>
+  <div id="word" aria-live="polite"></div>
+  <div class="count">SHOTS <b id="shots"></b></div>
+  <div id="tools">
+    <button id="reset" aria-label="ステージをやり直す">↻</button>
+    <span id="guide" role="status"></span>
+    <button id="brake">STOP</button>
+  </div>
+</section>
+<script>
+{
+'use strict';
+// ================= 基本設定 =================
+const cv = document.getElementById('c');
+const ctx = cv.getContext('2d');
+const RAMP = " .'`,:;-~=+*ixcoaeO0%#&@";
+const NB = 40;            // 色バケット数
+const TILT = -0.33;       // 円盤の傾き
+const SIN_I = 0.115, R_IN = 1.18, R_OUT = 8.5, OMEGA0 = 0.45;         // 円盤を見下ろす角度
+const GM = 13;           // ブラックホールの重力
+
+const MONO = '"SFMono-Regular", Menlo, Consolas, "Courier New", monospace';
+const TOUCH = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
+
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const hash = n => { const s = Math.sin(n * 127.1 + 311.7) * 43758.5453; return s - Math.floor(s); };
+const noise1 = x => { const i = Math.floor(x), f = x - i, u = f * f * (3 - 2 * f); return hash(i) * (1 - u) + hash(i + 1) * u; };
+const fbm1 = x => 0.55 * noise1(x) + 0.3 * noise1(x * 2.3 + 17) + 0.15 * noise1(x * 5.1 + 41);
+const rand = (a, b) => a + Math.random() * (b - a);
+
+const STOPS = [
+  [0.00, [60, 24, 10]], [0.25, [168, 78, 38]], [0.50, [232, 140, 98]],
+  [0.72, [250, 196, 170]], [0.88, [255, 228, 214]], [1.00, [255, 250, 244]],
+];
+const colorAt = t => {
+  for (let i = 1; i < STOPS.length; i++) if (t <= STOPS[i][0]) {
+    const [t0, c0] = STOPS[i - 1], [t1, c1] = STOPS[i], k = (t - t0) / (t1 - t0);
+    return `rgb(${c0.map((v, j) => Math.round(v + (c1[j] - v) * k)).join(',')})`;
+  }
+  return 'rgb(255,250,244)';
+};
+const GLYPHS = Array.from({length:256},(_,i)=>RAMP[Math.max(1,Math.round((i/255)**0.75*(RAMP.length-1)))]);
+const PALETTE = Array.from({ length: NB }, (_, i) => colorAt(i / (NB - 1)));
+const EMBER = ['#ad3720', '#ff5c18', '#ff9829', '#ffdb66', '#fff9d2'];
+const ENGINE = ['#30529d', '#397ae8', '#51adff', '#99eeff', '#f6ffff'];
+// ================= 画面・背景 =================
+let W, H, dpr, fs, cw, lh, cols, rows, cx, cy, R;
+let cells = [], stars = [], buckets = [];
+
+function scatter(field, sigma) {
+  const out = field.slice();
+  for (const [stride, length, count, step, spacing] of [[1, cols, rows, cols, cw], [cols, rows, cols, 1, lh]]) {
+    const decay = Math.exp(-spacing / sigma);
+    for (let i = 0; i < count; i++) {
+      const start = i * step;
+      for (let j = 1; j < length; j++) { const k = start + j * stride; out[k] += decay * (out[k - stride] - out[k]); }
+      for (let j = length - 2; j >= 0; j--) { const k = start + j * stride; out[k] += decay * (out[k + stride] - out[k]); }
+    }
+  }
+  return out;
+}
+
+  // シャドウ半径を 1 としたシュワルツシルト時空 (G=c=1)
+  const M = 1 / Math.sqrt(27);
+  const COS_I = Math.sqrt(1 - SIN_I * SIN_I);
+  const omega = r => OMEGA0 * Math.pow(r, -1.5);
+
+  // 観測者から光線を逆追跡。b は衝突径数、q = b/r。
+  // 無限遠で q=0, q'=1。q'' = -q + 3M q²/b を中点法で積分する。
+  // 円盤面との交点は光線の軌道面上で π ごとに現れる。
+  function trace(x, y, hits) {
+    const b = Math.hypot(x, y);
+    if (b < 1e-6) return;
+    const mu = 3 * M / b;
+    let angle = Math.atan2(SIN_I, COS_I * y / b);
+    let q = 0, v = 1, transmission = 1;
+    for (let order = 0; order < 2; order++) {
+      const arc = order === 0 ? angle : Math.PI;
+      const steps = Math.ceil(arc / 0.035);
+      const h = arc / steps;
+      for (let i = 0; i < steps; i++) {
+        const midQ = q + h * v / 2;
+        const midV = v + h * q * (mu * q - 1) / 2;
+        q += h * midV;
+        v += h * midQ * (mu * midQ - 1);
+        if (q <= 0 || q >= b / (2 * M)) return; // 無限遠へ脱出、または地平面
+      }
+      const r = b / q;
+      if (r > R_IN && r < R_OUT) {
+        const theta = Math.atan2(Math.cos(angle) / COS_I, Math.sin(angle) * x / b);
+        // 円軌道での赤方偏移とドップラー効果。放射強度は g³ に比例。
+        const g = Math.sqrt(1 - 3 * M / r) / (1 + x * COS_I * Math.sqrt(M / r ** 3));
+        const edge = smooth(R_IN, R_IN + 0.24, r) * (1 - smooth(3.5, R_OUT, r));
+        // 真横に近い視線では手前の発光層を長く通る。飽和を避けて上限を設ける。
+        const path = 1 / (q * Math.hypot(SIN_I, COS_I * y / b));
+        const gain = Math.min(3.6, Math.sqrt(path));
+        const fade = order > 0 ? 1 - smooth(2.1, 3.5, r) :
+          Math.cos(angle) < 0 ? 1 - smooth(1.39, 1.83, r) : 1 - smooth(1.85, 3.45 + 1.8 * smooth(0.22, 0.5, y), r);
+        const exposure = order > 0 ? 2.4 : 1 + 0.75 * smooth(-1.55, -0.6, x);
+        const power = exposure * fade * transmission * edge * gain * g ** 3 * (R_IN / r) ** 2.15;
+        if (power > 0.001) hits.push({
+          power, theta, speed: omega(r),
+          phase: 7 * fbm1(r * 2.4), grain: fbm1(r * 13),
+          stripe: 35 * Math.log(r) + 2 * theta + 1.4 * noise1(r * 5),
+        });
+        transmission *= 1 - 0.92 * edge;
+      }
+      angle += Math.PI;
+    }
+  }
+
+  function emission(hit, t) {
+    const m = hit.theta + hit.speed * t;
+    const a = Math.sin(3 * m + hit.phase);
+    const b = Math.sin(12 * m + 17 * hit.grain);
+    // 半径に沿った細い筋を保ちながら、濃淡だけを公転させる
+    const filament = 0.5 + 0.5 * Math.cos(hit.stripe + 0.45 * a);
+    return hit.power * (0.075 + 0.36 * hit.grain + 1.2 * filament ** 3) *
+      (1 + 0.28 * a + 0.16 * b);
+  }
+
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = window.innerWidth; H = window.innerHeight;
+  cv.width = Math.floor(W * dpr); cv.height = Math.floor(H * dpr);
+  fs = Math.max(4.6, Math.min(18, Math.max(W / 205, H / 155), Math.min(W,H)/65));
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.font = `bold ${fs}px ${MONO}`;
+  ctx.textBaseline = 'middle'; ctx.textAlign = 'center';
+  cw = ctx.measureText('M').width; lh = fs * 1.05;
+  cols = Math.ceil(W / cw); rows = Math.ceil(H / lh);
+  const portrait = W / H <= 0.8;
+  if (mode === 'title') {
+    R = portrait ? Math.min(W * 0.23, H * 0.117) : Math.min(W * 0.145, H * 0.247);
+    cx = W * (portrait ? 0.55 : 0.749);
+    cy = H * (portrait ? 0.285 : 0.477);
+  } else {
+    R = Math.max(1, Math.min(W / 10.6, (H - 114) / 10.4));
+    cx = W / 2; cy = H / 2;
+    // 端末の向きを変えて発射地点が画面外に出たら直近の文字に戻す。
+    if (mode === 'play') {
+      const p = flying ? origin : ship;
+      if (Math.abs(p.x)*R > cx-0.28*R || Math.abs(p.y)*R > cy-52-0.28*R) {
+        flying = false;
+        ship = {x:points[found][0], y:points[found][1], vx:0, vy:0};
+        trail = [];
+        refresh();
+        guide(promptText());
+      }
+    }
+  }
+  aim = null;
+  const cosT = Math.cos(TILT), sinT = Math.sin(TILT);
+  cells = []; stars = [];
+  const flux = new Float32Array(cols * rows);
+  const all = [];
+  for (let j = 0; j < rows; j++) for (let i = 0; i < cols; i++) {
+    const k = j * cols + i;
+    const x = ((i + 0.5) * cw - cx) / R, y = ((j + 0.5) * lh - cy) / R;
+    const u = x * cosT + y * sinT, w = -x * sinT + y * cosT;
+    const rho = Math.hypot(x, y);
+    const hits = [];
+    if (rho < 6.2) trace(u, w, hits);
+    const width = Math.max(0.008, 0.65 * lh / R);
+    const ring = 1.45 * Math.exp(-(((rho - 1) / width) ** 2));
+    flux[k] = Math.min(1, ring + hits.reduce((s, h) => s + h.power, 0));
+    all.push({ k, hits, ring, rho });
+  }
+  const near = scatter(flux, R * 0.055), far = scatter(flux, R * 0.19);
+  for (const c of all) {
+    c.halo = (0.24 * near[c.k] + 0.19 * far[c.k]) * (0.7 + 0.6 * hash(c.k)) * smooth(0.9, 1.08, c.rho);
+    if (c.rho > 1.1 && flux[c.k] < 0.005 && hash(c.k + 731) < 0.007) {
+      stars.push({ k: c.k, a: 0.18 + Math.random() * 0.5, p: Math.random() * 6.28, s: 0.3 + Math.random() * 1.2 });
+    } else if (flux[c.k] + c.halo > 0.012) cells.push(c);
+  }
+  buckets = Array.from({ length: NB }, () => []);
+}
+
+// ================= 文字グリッド描画 =================
+const fg = new Map();
+function put(k, ch, color, pri) {
+  if (k < 0) return;
+  const o = fg.get(k);
+  if (o && o.pri > pri) return;
+  fg.set(k, { ch, color, pri });
+}
+function putRC(row,col,ch,color,priority) {
+  if (row>=0 && row<rows && col>=0 && col<cols) put(row*cols+col,ch,color,priority);
+}
+const toPx = x => cx + x * R, toPy = y => cy + y * R;
+function cellPx(px, py) {
+  const c = Math.floor(px / cw), r = Math.floor(py / lh);
+  return (c < 0 || c >= cols || r < 0 || r >= rows) ? -1 : r * cols + c;
+}
+function sampleGrid(x, y, rx, ry, visit) {
+  for (let j = Math.max(0, Math.floor((y - ry) / lh)); j < rows && j * lh < y + ry; j++)
+    for (let i = Math.max(0, Math.floor((x - rx) / cw)); i < cols && i * cw < x + rx; i++)
+      visit(j * cols + i, (i + 0.5) * cw - x, (j + 0.5) * lh - y);
+}
+
+// 座標は光子リング半径を1とする。先頭の座標が発射地点。
+const stages = [
+  ['STAR', [[-3.7,2.4],[-3.7,-0.55],[-2.6,-3.2],[1.5,-3.5],[3.6,0.5]], []],
+  ['MOON', [[3.6,1.8],[1.4,3.45],[-2.4,2.7],[-2.9,-1.5],[1.3,-2.8]], []],
+  ['COMET', [[-3.7,-3.5],[-1.1,-3.6],[2.6,-2.2],[3.6,1.4],[0.4,3.6],[-3,1.9]], [[1,-2.8],[-1.6,2.45]]],
+  ['ORBIT', [[0,4],[-3,2],[-1.6,-1.5],[1.9,-3.5],[3.5,1.7],[-1,2.7]], [[-2.4,0],[2.8,-1],[1.1,2.3]]],
+  ['COSMOS', [[-4,0],[-2.5,-3],[2.7,-3.3],[3.5,1.5],[0,3.6],[-2.2,1.4],[1.6,-1.6]], [[0,-3.2],[3.2,-1],[2.4,2.7],[-1.4,2.8]]],
+];
+const ui = id => document.getElementById(id);
+const pad = n => String(n).padStart(2,'0');
+const records = stages.map(([word]) => {
+  try { return Number(localStorage.getItem('astrocii-orbit-' + word)) || 0; }
+  catch { return 0; }
+});
+const countCleared = () => ui('best').textContent = pad(records.filter(Boolean).length) + ' / ' + pad(stages.length);
+const intro = ui('description').innerHTML;
+let mode = 'title', level = 0, shot = 0, found = 0, flying = false, aim = null;
+let ship, word, points, hazards, origin, elapsed, savedFound;
+let trail = [], sparks = [], bgT = 180, heading = -Math.PI/2;
+const guide = text => ui('guide').textContent = text;
+const promptText = () => (TOUCH ? '引いて放す → ' : 'ドラッグ / 矢印キー → ') + word[found] + ' を回収' + (hazards.length ? '　X は回避' : '');
+function refresh() {
+  ui('stage').textContent = pad(level+1);
+  ui('shots').textContent = pad(shot);
+  ui('word').innerHTML = [...word].map((letter,i) =>
+    '<span class="' + (i < found ? 'got' : i === found ? 'next' : '') + '">' + letter + '</span>').join('');
+  ui('brake').disabled = !flying;
+}
+function screen(next) {
+  const redraw = (mode === 'title') !== (next === 'title');
+  mode = next;
+  document.body.dataset.mode = mode;
+  ui('hud').hidden = mode !== 'play';
+  ui('menu').hidden = mode === 'play';
+  ui('back').hidden = mode !== 'clear';
+  ui('hint').hidden = TOUCH || mode !== 'title';
+  document.activeElement.blur();
+  aim = null;
+  if (redraw) resize();
+}
+function home() {
+  screen('title');
+  ui('title').innerHTML = 'EVENT<br>HORIZON';
+  ui('tag').textContent = 'ORBITAL PUZZLE';
+  ui('description').innerHTML = intro;
+  level = Math.max(0,records.indexOf(0));
+  ui('launch').textContent = level ? 'CONTINUE' : 'START GAME';
+  countCleared();
+}
+function start(i) {
+  level = i;
+  [word,points,hazards] = stages[i];
+  found = shot = 0;
+  flying = false;
+  trail = []; sparks = [];
+  ship = {x:points[0][0], y:points[0][1], vx:0, vy:0};
+  heading = Math.atan2(points[1][1]-ship.y,points[1][0]-ship.x);
+  screen('play');
+  guide(promptText());
+  refresh();
+}
+// 回収した文字で、単語が表す天体の絵を組み立てる。
+function reveal() {
+  const box = ui('art');
+  const lines = [];
+  for (let j=-15; j<=15; j++) {
+    let line = '';
+    for (let i=-33; i<=33; i++) {
+      const x=i/31, y=j/14, r=Math.hypot(x,y), a=Math.atan2(y,x);
+      const noise=hash((j+16)*67+i);
+      let light;
+      if (word==='STAR') {
+        light = 1 - r / (0.48 + 0.52 * (0.5 - 0.5*Math.sin(5*a))**3);
+      } else if (word==='MOON') {
+        light = Math.hypot(x-0.39,y+0.14) < 0.8 ? 0 : 0.92-r;
+      } else if (word==='COMET') {
+        light = Math.max(0.31-Math.hypot(x+0.53,y-0.4),
+          x>-.54 ? (0.25-Math.abs(y+0.72*x+0.11*Math.sin(22*x)))*(1-x) : 0);
+      } else if (word==='ORBIT') {
+        const ring=Math.hypot(x,(y+x*0.33)*4);
+        light = y+x*0.33>0 && ring<0.8 ? 0 :
+          Math.max(0.56-r,0.26-2*Math.abs(ring-0.96));
+      } else {
+        light = (0.96-r)*(0.45+0.55*Math.cos(3*a+12*r)) + 0.2-r*0.24;
+      }
+      if (light>0.12+noise*0.13) line+=word[Math.floor(noise*word.length)];
+      else if (light>0) line+=light>.08?'+':'.';
+      else line+=noise>.992?'*':' ';
+    }
+    lines.push(line);
+  }
+  box.textContent=lines.join('\n');
+}
+
+function finish() {
+  reveal();
+  flying = false;
+  records[level] = Math.min(shot, records[level] || Infinity);
+  try { localStorage.setItem('astrocii-orbit-' + word, records[level]); } catch {}
+  screen('clear');
+  countCleared();
+  ui('tag').textContent = 'STAGE ' + pad(level+1) + '  /  ' + word;
+  ui('title').innerHTML = level === stages.length-1 ? 'ALL<br>CLEAR' : 'STAGE<br>CLEAR';
+  ui('description').textContent = 'SHOTS  ' + shot + '　 /　 BEST  ' + records[level];
+  ui('launch').textContent = level === stages.length-1 ? 'PLAY AGAIN' : 'NEXT STAGE';
+}
+function launch() { start(mode === 'clear' ? (level + 1) % stages.length : level); }
+ui('launch').onclick = launch;
+ui('home').onclick = ui('back').onclick = home;
+ui('reset').onclick = () => start(level);
+ui('brake').onclick = () => stopFlight();
+if (TOUCH) {
+  ui('move').textContent='引く';
+  ui('boost').textContent='放す';
+  document.querySelector('.auto').textContent='タップで停止';
+}
+function fire(vx,vy) {
+  if (Math.hypot(vx,vy) < 0.35) return;
+  origin = {...ship};
+  savedFound = found;
+  ship.vx = vx; ship.vy = vy;
+  elapsed = 0; flying = true; shot++;
+  trail = [];
+  guide('タップ / SPACE で停止');
+  refresh();
+}
+function stopFlight(reason) {
+  if (!flying) return;
+  flying = false;
+  if (reason) {
+    burst(ship.x,ship.y,EMBER);
+    ship = found === savedFound ? origin : {x:points[found][0], y:points[found][1]};
+    heading = Math.atan2(points[found+1][1]-ship.y,points[found+1][0]-ship.x);
+    trail = [];
+  }
+  ship.vx = ship.vy = 0;
+  guide(reason ? reason + '　再発射できます' : promptText());
+  refresh();
+}
+function pull(e) {
+  const dx = aim.x - e.clientX, dy = aim.y - e.clientY;
+  const scale = 7 / Math.max(Math.hypot(dx,dy), Math.min(160,2.6*R));
+  aim.vx = dx * scale; aim.vy = dy * scale;
+  heading = Math.atan2(dy,dx);
+}
+cv.addEventListener('pointerdown', e => {
+  if (mode !== 'play' || aim?.id !== undefined || e.button !== 0) return;
+  document.activeElement.blur();
+  if (flying) { stopFlight(); return; }
+  cv.setPointerCapture(e.pointerId);
+  aim = {id:e.pointerId, x:e.clientX, y:e.clientY, vx:0,vy:0};
+});
+cv.addEventListener('pointermove', e => { if (aim?.id === e.pointerId) pull(e); });
+cv.addEventListener('pointerup', e => {
+  if (aim?.id !== e.pointerId) return;
+  pull(e);
+  fire(aim.vx,aim.vy);
+  aim = null;
+});
+cv.addEventListener('lostpointercapture', e => { if (aim?.id === e.pointerId) aim = null; });
+addEventListener('blur', () => { aim = null; });
+addEventListener('keydown', e => {
+  if (e.code === 'Escape') { if (aim) { aim = null; guide(promptText()); } else home(); return; }
+  if (e.code.startsWith('Arrow') && mode === 'play') document.activeElement.blur();
+  if (e.target instanceof HTMLButtonElement && ['Space','Enter'].includes(e.code)) return;
+  if (mode==='play' && !flying && e.code.startsWith('Arrow')) {
+    e.preventDefault();
+    if (aim?.id !== undefined) return;
+    const angle = (e.shiftKey ? 1 : 4) * Math.PI/180;
+    if (e.code==='ArrowLeft') heading-=angle;
+    if (e.code==='ArrowRight') heading+=angle;
+    const change = e.code==='ArrowUp' ? 0.25 : e.code==='ArrowDown' ? -0.25 : 0;
+    const speed = Math.max(.5,Math.min(7,(aim?.speed ?? 4)+change));
+    aim = {speed, vx:speed*Math.cos(heading),vy:speed*Math.sin(heading)};
+    guide('← → 角度　↑ ↓ 強さ　SPACE 発射');
+    return;
+  }
+  if (e.code === 'Space' || e.code === 'Enter') {
+    e.preventDefault();
+    if (e.repeat) return;
+    if (mode !== 'play') launch();
+    else if (flying) stopFlight();
+    else if (aim) { fire(aim.vx,aim.vy); aim=null; }
+  }
+  if (mode === 'play' && e.code === 'KeyR') start(level);
+});
+
+// 予測線と実際の飛行で同じ固定刻みの積分を使う。
+const DT = 1/120;
+function advance(p) {
+  const r = Math.max(0.9,Math.hypot(p.x,p.y));
+  const g = GM * DT / (r*r*r);
+  p.vx -= p.x*g; p.vy -= p.y*g;
+  p.x += p.vx*DT; p.y += p.vy*DT;
+  if (Math.hypot(p.x,p.y) < 1) return '重力に捕獲';
+  if (Math.abs(p.x) > W/2/R-0.28 || Math.abs(p.y) > (H/2-52)/R-0.28) return '軌道外';
+  for (const [x,y] of hazards) if (Math.hypot(p.x-x,p.y-y)<0.42) return '衝突';
+}
+function burst(x,y,palette) {
+  for (let i=0;i<32;i++) {
+    const a=rand(0,2*Math.PI), speed=rand(0.4,2.5);
+    sparks.push({x,y,vx:speed*Math.cos(a),vy:speed*Math.sin(a),life:rand(0.3,0.75),palette});
+  }
+}
+function step() {
+  for (let i=sparks.length-1;i>=0;i--) {
+    const p=sparks[i];
+    p.life-=DT;
+    if (p.life<=0 || advance(p)) sparks.splice(i,1);
+  }
+  if (!flying) return;
+  const reason=advance(ship);
+  if (reason) { stopFlight(reason); return; }
+  heading=Math.atan2(ship.vy,ship.vx);
+  if (++elapsed % 4 === 0) {
+    trail.push([ship.x,ship.y]);
+    if (trail.length>75) trail.shift();
+  }
+  const [x,y]=points[found+1];
+  if (Math.hypot(ship.x-x,ship.y-y)<0.49) {
+    found++;
+    burst(x,y,ENGINE);
+    refresh();
+    if (found===word.length) { finish(); return; }
+    guide('次は ' + word[found] + '　/　タップで停止');
+  }
+  if (elapsed>=480) stopFlight();
+}
+function mark(x,y,ch,color,pri=2) {
+  put(cellPx(toPx(x),toPy(y)),ch,color,pri);
+}
+function dotted(a,b,color) {
+  const n=Math.ceil(Math.hypot(a[0]-b[0],a[1]-b[1])*R/(cw*1.8));
+  for(let i=0;i<n;i++) mark(a[0]+(b[0]-a[0])*i/n,a[1]+(b[1]-a[1])*i/n,'.',color);
+}
+function craft(x,y,angle,size) {
+  const c=Math.cos(angle),s=Math.sin(angle);
+  sampleGrid(toPx(x),toPy(y),size*1.7,size*1.7,(k,dx,dy)=>{
+    const a=(dx*c+dy*s)/size, b=Math.abs(dy*c-dx*s)/size;
+    if(a<-.48 && a>-1.6 && b<0.19*(1.6+a)) {
+      put(k,a<-1?'.':'*',ENGINE[Math.floor(rand(1,5))],6);
+    } else if(a>-.76 && b<(1-a)*0.46 && a>-.4-b*.6) {
+      put(k,b<.15?'@':b<.32?'#':'+',b<.2?'#efffff':'#66dcff',7);
+    }
+  });
+}
+function demo() {
+  // タイトル画面の点線は、飛行中の機体と同じ文字で描く。
+  const path=t=>[1.75*Math.cos(t),1.78*Math.sin(t)];
+  const a=3.64+0.12*Math.sin(bgT*0.5);
+  for(let i=1;i<65;i++) mark(...path(a-i*.019),i%7===0?'+':'.','#7399ac');
+  craft(...path(a),a+Math.PI/2,Math.max(2.6*lh,R*.13));
+}
+function drawGame() {
+  // 画面外判定の目安を四隅に表示する。
+  for (const side of [-1,1]) for (const end of [-1,1]) {
+    const col = side < 0 ? 1 : cols-2;
+    const row = end < 0 ? Math.ceil(52/lh) : rows-Math.ceil(52/lh)-1;
+    putRC(row,col,'+','#7693a8',1);
+    for(let i=1;i<=3;i++) {
+      putRC(row,col-i*side,'-','#445a70',1);
+      putRC(row-i*end,col,'|','#445a70',1);
+    }
+  }
+  for (let i=1;i<=found;i++) dotted(points[i-1],points[i],'#69cede');
+  for (const [x,y] of trail) mark(x,y,'.','#76abcc');
+  if (aim && Math.hypot(aim.vx,aim.vy) >= 0.35) {
+    const p={...ship,vx:aim.vx,vy:aim.vy};
+    for(let i=1;i<=150;i++) {
+      if (advance(p)) { mark(p.x,p.y,'X','#ff745c',5); break; }
+      if (i%4===0) mark(p.x,p.y,i%20===0?'+':'.','#abedff',4);
+    }
+  }
+  for (const p of sparks) {
+    const n=Math.min(4,Math.floor(p.life*8));
+    mark(p.x,p.y,'.:+*#'[n],p.palette[n],5);
+  }
+  craft(ship.x,ship.y,heading,Math.max(lh*2.5,R*.29));
+}
+function labels() {
+  const size=Math.max(15,Math.min(28,R*.38));
+  ctx.font='bold '+size+'px '+MONO;
+  ctx.lineWidth=5; ctx.strokeStyle='#05090e';
+  function label(point,text,color) {
+    const x=toPx(point[0]), y=toPy(point[1]);
+    ctx.strokeText(text,x,y);
+    ctx.fillStyle=color; ctx.fillText(text,x,y);
+  }
+  for (let i=0;i<word.length;i++) {
+    const active=i===found;
+    if (i<found && Math.hypot(ship.x-points[i+1][0],ship.y-points[i+1][1])<0.44) continue;
+    label(points[i+1],active?'['+word[i]+']':word[i],active?'#ffae62':i<found?'#8ce6ff':'#b0bed0');
+  }
+  for (const p of hazards) label(p,'X','#ff515d');
+}
+function render() {
+  for (const b of buckets) b.length = 0;
+  const bright = mode === 'title' ? 1.2 : 0.7;
+  for (const c of cells) {
+    let E = c.ring + c.halo;
+    for (const h of c.hits) E += emission(h, bgT);
+    const v = 1 - Math.exp(-E * 2.4 * bright);
+    if (v < 0.035) continue;
+    buckets[Math.min(NB - 1, (v * NB) | 0)].push(c.k, v);
+  }
+  for (const s of stars) {
+    const v = s.a * (0.55 + 0.45 * Math.sin(bgT * s.s + s.p));
+    if (v > 0.05) buckets[Math.min(NB - 1, (v * 0.95 * NB) | 0)].push(s.k, v * 0.7 + 0.08);
+  }
+
+  fg.clear();
+  if (mode === 'title') demo();
+  else drawGame();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, H);
+
+  ctx.font = `bold ${fs}px ${MONO}`;
+
+  for (let b = 0; b < NB; b++) {
+    const list = buckets[b];
+    if (!list.length) continue;
+    ctx.fillStyle = PALETTE[b];
+    for (let n = 0; n < list.length; n += 2) {
+      const k = list[n];
+      if (fg.has(k)) continue;
+      const ch = GLYPHS[Math.round(list[n + 1] * 255)];
+      ctx.fillText(ch, (k % cols + 0.5) * cw, (Math.floor(k / cols) + 0.5) * lh);
+    }
+  }
+  for (const [k, o] of fg) {
+    if (o.ch === ' ') continue;
+    ctx.fillStyle = o.color;
+    ctx.fillText(o.ch, (k % cols + 0.5) * cw, (Math.floor(k / cols) + 0.5) * lh);
+  }
+  if (mode === 'play') labels();
+}
+let last=0, acc=0, rf;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (document.hidden || now-last < (mode==='play' && (flying || aim || sparks.length)?15:32)) return;
+  const dt=Math.min(.08,(now-last)/1000);
+  last=now;
+  bgT+=dt;
+  if (mode==='play') {
+    acc+=dt;
+    while (acc>=DT && mode==='play') { step(); acc-=DT; }
+  } else acc=0;
+  render();
+}
+addEventListener('resize',()=>{ cancelAnimationFrame(rf); rf=requestAnimationFrame(resize); });
+document.addEventListener('visibilitychange',()=>{last=performance.now();});
+home();
+resize();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
