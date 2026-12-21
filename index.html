@@ -17,6 +17,8 @@
     width: 100vw;
     height: 100vh;
     display: block;
+    cursor: crosshair;
+    touch-action: manipulation;
   }
 </style>
 </head>
@@ -31,7 +33,7 @@
   const COLOR_BUCKETS = 48;
   const FPS = 30;
   const TILT = 20 * Math.PI / 180;   // 円盤の傾き(右上がり)
-  const SIN_I = 0.122;               // 円盤を見下ろす角度の正弦(ほぼ真横から見る)
+  const SIN_I = 0.115;               // 円盤を見下ろす角度の正弦(ほぼ真横から見る)
   const R_IN = 1.18;                 // 円盤内縁(シャドウ半径単位)
   const R_OUT = 8.5;                 // 円盤外縁
   const OMEGA0 = 0.45;               // 回転速度(ゆったり)
@@ -86,12 +88,14 @@
         // 真横に近い視線では手前の発光層を長く通る。飽和を避けて上限を設ける。
         const path = 1 / (q * Math.hypot(SIN_I, COS_I * y / b));
         const gain = Math.min(3.6, Math.sqrt(path));
-        const fade = order > 0 ? 1 - smooth(1.7, 2.8, r) :
-          Math.cos(angle) < 0 ? 1 - smooth(1.36, 1.71, r) : 1 - smooth(1.85, 3.12 + smooth(0.25, 0.5, y), r);
-        const power = fade * transmission * edge * gain * g ** 3 * (R_IN / r) ** 2.15;
+        const fade = order > 0 ? 1 - smooth(2.1, 3.5, r) :
+          Math.cos(angle) < 0 ? 1 - smooth(1.39, 1.83, r) : 1 - smooth(1.85, 3.45 + 1.8 * smooth(0.22, 0.5, y), r);
+        const exposure = order > 0 ? 2.4 : 1 + 0.75 * smooth(-1.55, -0.6, x);
+        const power = exposure * fade * transmission * edge * gain * g ** 3 * (R_IN / r) ** 2.15;
         if (power > 0.001) hits.push({
           power, theta, speed: omega(r),
           phase: 7 * fbm1(r * 2.4), grain: fbm1(r * 13),
+          stripe: 35 * Math.log(r) + 2 * theta + 1.4 * noise1(r * 5),
         });
         transmission *= 1 - 0.92 * edge;
       }
@@ -103,7 +107,10 @@
     const m = hit.theta + hit.speed * t;
     const a = Math.sin(3 * m + hit.phase);
     const b = Math.sin(12 * m + 17 * hit.grain);
-    return hit.power * (0.28 + hit.grain + 0.24 * a + 0.14 * b);
+    // 半径に沿った細い筋を保ちながら、濃淡だけを公転させる
+    const filament = 0.5 + 0.5 * Math.cos(hit.stripe + 0.45 * a);
+    return hit.power * (0.075 + 0.36 * hit.grain + 1.2 * filament ** 3) *
+      (1 + 0.28 * a + 0.16 * b);
   }
 
   // 色のグラデーション(暗い橙 → 桃色 → 白)
@@ -133,13 +140,35 @@
   let planet;
   let cells, stars, buckets;
 
+  // 文字ごとの平均光量を縦横に拡散し、周辺の淡い光も記号で表現する。
+  function scatter(field, sigma) {
+    const out = field.slice();
+    for (const [stride, length, count, step, spacing] of [
+      [1, cols, rows, cols, cw], [cols, rows, cols, 1, lh]
+    ]) {
+      const decay = Math.exp(-spacing / sigma);
+      for (let i = 0; i < count; i++) {
+        const start = i * step;
+        for (let j = 1; j < length; j++) {
+          const k = start + j * stride;
+          out[k] += decay * (out[k - stride] - out[k]);
+        }
+        for (let j = length - 2; j >= 0; j--) {
+          const k = start + j * stride;
+          out[k] += decay * (out[k + stride] - out[k]);
+        }
+      }
+    }
+    return out;
+  }
+
   function resize() {
     dpr = Math.min(window.devicePixelRatio || 1, 2);
     W = window.innerWidth;
     H = window.innerHeight;
     main.width = Math.floor(W * dpr);
     main.height = Math.floor(H * dpr);
-    fs = Math.max(4, Math.min(16, W / 148, H / 69));
+    fs = Math.max(4, Math.min(16, W / 174, H / 86));
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.font = `bold ${fs}px "SFMono-Regular", Menlo, Consolas, "Courier New", monospace`;
     ctx.textBaseline = 'middle';
@@ -159,6 +188,7 @@
 
     cells = [];
     stars = [];
+    const flux = new Float32Array(cols * rows);
 
     for (let j = 0; j < rows; j++) {
       for (let i = 0; i < cols; i++) {
@@ -174,15 +204,24 @@
         trace(u, w, hits);
 
         // 解像度より細い高次の光子リングを文字の幅に合わせて補う
-        const width = Math.max(0.005, 0.35 * lh / R);
-        const ring = 1.1 * Math.exp(-(((rho - 1) / width) ** 2));
-        if (hits.length || ring > 0.01) {
-          cells.push({ k, hits, ring });
-        } else if (rho > 1.1 && hash(k) < 0.011) {
-          stars.push({ k, a: 0.18 + Math.random() * 0.54, p: Math.random() * 6.28, s: 0.3 + Math.random() * 1.2 });
-        }
+        const width = 0.61 * Math.hypot(dx * cw, dy * lh) / R;
+        const ring = 1.4 * Math.exp(-(((rho - 1) / width) ** 2));
+        flux[k] = Math.min(1, ring + hits.reduce((sum, hit) => sum + hit.power, 0));
+        cells.push({ k, hits, ring, rho });
       }
     }
+    const near = scatter(flux, R * 0.045);
+    const far = scatter(flux, R * 0.18);
+    cells = cells.filter(cell => {
+      const { k, rho } = cell;
+      cell.halo = (0.24 * near[k] + 0.19 * far[k]) * (0.7 + 0.6 * hash(k));
+      if (rho > 1.1 && flux[k] < 0.005 && hash(k + 731) < 0.009) {
+        stars.push({ k, a: 0.18 + Math.random() * 0.54, p: Math.random() * 6.28, s: 0.3 + Math.random() * 1.2 });
+        return false;
+      }
+      return flux[k] + cell.halo > 0.012;
+    });
+    waves.length = 0;
     buckets = Array.from({ length: COLOR_BUCKETS }, () => []);
   }
 
@@ -281,6 +320,36 @@
     ctx.fillText(ch, (k % cols + 0.5) * cw, (Math.floor(k / cols) + 0.5) * lh);
   }
 
+  // 波面の距離はクリック時に計算。光子リングの近くほど波を強く曲げる。
+  const waves = [];
+  const waveLight = new Map();
+  main.addEventListener('click', ({clientX, clientY}) => {
+    const distance = new Float32Array(cols * rows);
+    for (let k = 0; k < distance.length; k++) {
+      const x = (k % cols + 0.5) * cw, y = (Math.floor(k / cols) + 0.5) * lh;
+      const bend = Math.exp(-4 * Math.abs(Math.hypot(x - cx, y - cy) / R - 1));
+      distance[k] = Math.hypot(x - clientX, y - clientY) * (1 + 0.28 * bend);
+    }
+    if (waves.length >= 3) waves.shift();
+    waves.push({ start: performance.now(), distance });
+  });
+
+  function drawWaves(now) {
+    waveLight.clear();
+    while (waves.length && now - waves[0].start >= 2000) waves.shift();
+    for (const wave of waves) {
+      const age = Math.max(0, (now - wave.start) / 2000);
+      const radius = Math.hypot(W, H) * age;
+      for (let k = 0; k < wave.distance.length; k++) {
+        const d = (wave.distance[k] - radius) / lh;
+        if (d > 1 || d < -7) continue;
+        const light = (1 - age) * (Math.exp(-d*d) + 0.42 * Math.exp(-((d+4)**2) / 3));
+        if (light < 0.06) continue;
+        waveLight.set(k, Math.max(light, waveLight.get(k) || 0));
+      }
+    }
+  }
+
   const t0 = performance.now();
   let last = 0;
   const T_OFFSET = 180; // 最初から筋がほどよく巻かれた状態で始める
@@ -292,11 +361,10 @@
     const t = (now - t0) / 1000 + T_OFFSET;
 
     for (const b of buckets) b.length = 0;
-    for (const { k, hits, ring } of cells) {
-      let E = ring;
+    for (const { k, hits, ring, halo } of cells) {
+      let E = ring + halo;
       for (const hit of hits) E += emission(hit, t);
-      if (E < 0.02) continue;
-      const v = 1 - Math.exp(-E * 5.4);
+      const v = 1 - Math.exp(-E * 2.4);
       if (v < 0.035) continue;
       buckets[Math.min(COLOR_BUCKETS - 1, (v * COLOR_BUCKETS) | 0)].push(k, v);
     }
@@ -310,6 +378,7 @@
     foreground.clear();
     drawShip(t - T_OFFSET);
     drawPlanet();
+    drawWaves(now);
 
     // 描画
     ctx.clearRect(0, 0, W, H);
@@ -321,12 +390,21 @@
       for (let n = 0; n < list.length; n += 2) {
         const k = list[n];
         const ch = RAMP[Math.max(1, Math.min(rampN, Math.round(Math.pow(list[n + 1], 0.75) * rampN)))];
-        if (!foreground.has(k)) drawCell(k, ch);
+        // 明るい円盤では文字密度を保ち、弱い波で光が途切れないようにする。
+        const light = waveLight.get(k);
+        if (light && light < list[n + 1] * 0.48) waveLight.delete(k);
+        if (!foreground.has(k) && !waveLight.has(k)) drawCell(k, ch);
       }
     }
     for (const [k, {ch, color}] of foreground) {
+      if (waveLight.has(k)) continue;
       ctx.fillStyle = color;
       drawCell(k, ch);
+    }
+    for (const [k, light] of waveLight) {
+      const level = Math.min(4, Math.floor(5 * light));
+      ctx.fillStyle = ENGINE_COLORS[4 - level];
+      drawCell(k, '.:+*@'[level]);
     }
   }
 
